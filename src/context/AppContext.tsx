@@ -2790,27 +2790,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const importDataFromJson = (jsonStr: string): boolean => {
     try {
       const data = JSON.parse(jsonStr);
-      if (Array.isArray(data.classes) || Array.isArray(data.students) || Array.isArray(data.scoreRecords)) {
-        if (data.scheduling) applyScheduling(data.scheduling, true);
-        if (Array.isArray(data.classes)) {
-          const merged = mergeData(rawClasses, data.classes.map(normalizeClass));
-          setRawClasses(merged);
-        }
-        if (Array.isArray(data.students)) {
-          const merged = mergeData(rawStudents, data.students.map(normalizeStudent));
-          setRawStudents(merged);
-        }
-        if (Array.isArray(data.scoreRecords)) {
-          const merged = mergeData(rawScoreRecords, data.scoreRecords.map(normalizeScore));
-          setRawScoreRecords(merged);
-        }
-        if (Array.isArray(data.levels)) setLevels(Array.from(new Set([...levels, ...data.levels.filter(Boolean)])));
-        if (Array.isArray(data.units)) setUnits(Array.from(new Set([...units, ...data.units.filter(Boolean)])));
-        if (Array.isArray(data.teachers)) setTeachers(Array.from(new Set([...teachers, ...data.teachers.filter(Boolean)])));
-        if (Array.isArray(data.weakPointCategories)) setWeakPointCategories(data.weakPointCategories);
-        return true;
-      }
-      return false;
+      if (!Array.isArray(data?.classes) && !Array.isArray(data?.students) && !Array.isArray(data?.scoreRecords)) return false;
+      // Use the same complete merge as cloud loading so local imports retain
+      // scheduling links, deletion markers and dictionary timestamps together.
+      applyMergedData(data);
+      return true;
     } catch {
       return false;
     }
