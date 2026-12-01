@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script>
+      const bridge = window.parent.BeaversSchoolScheduling;
+      if (bridge) {
+        const backup = bridge.readBackup();
+        const keys = { schedules: 'schedules', templates: 'templates', levels: 'levels', holidays: 'holidays', teachers: 'teachers', customTextbooks: 'custom_textbooks' };
+        if (backup) for (const [section, key] of Object.entries(keys)) localStorage.setItem('beavers_school_engine_' + key, JSON.stringify(backup[section]));
+        localStorage.removeItem('beavers_school_engine_gist_id');
+        localStorage.removeItem('beavers_school_engine_github_token');
+        window.parent.addEventListener('beavers-school-scheduling', event => { if (event.detail.remote) location.reload(); });
+      }
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ClassTable - Beavers 班级排课与课程进度表管理系统</title>
+    <meta name="description" content="Beavers 班级排课与课程进度表管理系统，支持排课总览自定义时间区间导出Excel、一键本地全量备份与恢复、批量删除已排课程及智能自动排课" />
+    <meta property="og:title" content="ClassTable - Beavers 班级排课与课程进度表管理系统" />
+    <meta property="og:description" content="Beavers 班级排课与课程进度表管理系统，支持排课总览自定义时间区间导出Excel、一键本地全量备份与恢复、批量删除已排课程及智能自动排课" />
+    <script src="./assets/backup-validation.js"></script>
+    <script src="./assets/textbook-context.js?v=date-based-textbook"></script>
+    <script src="./assets/monthly-scheduling.js?v=status-free-lessons"></script>
+    <script type="module" crossorigin src="./assets/index-C_N6_LWa.js?v=status-free-lessons"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ByUpw9Er.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+
+
