@@ -38,3 +38,20 @@ test('roster identity validates duplicates, self edits and deleted entities', ()
   assert.doesNotThrow(() => assertUniqueRosterField(items, 'name', '一班', 'a'));
   assert.doesNotThrow(() => assertUniqueRosterField(items, 'name', '二班'));
 });
+
+test('explicit teacher links carry a fragment token, bind the same Gist, and scrub credentials', () => {
+  let replacement = '';
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: new URL('https://example.com/school/') } });
+  const link = generateGistShareUrl({ gistId: '0123456789abcdef0123456789abcdef', token: 'teacher-test-token', mode: 'full', includeToken: true });
+  const location = new URL(link);
+  assert.equal(location.search, '');
+  assert.equal(new URLSearchParams(location.hash.slice(1)).get('token'), 'teacher-test-token');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location, history: { state: null, replaceState(_s: any, _t: string, url: string) { replacement = url; } } } });
+  const binding = parseGistUrlParams();
+  assert.equal(binding.token, 'teacher-test-token');
+  assert.equal(binding.gistId, '0123456789abcdef0123456789abcdef');
+  assert.equal(binding.autoSync, false);
+  assert.ok(!replacement.includes('teacher-test-token'));
+  const readonly = generateGistShareUrl({ gistId: binding.gistId!, token: 'teacher-test-token', mode: 'readonly', includeToken: true });
+  assert.ok(!readonly.includes('teacher-test-token'));
+});

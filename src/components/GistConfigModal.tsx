@@ -146,7 +146,7 @@ export const GistConfigModal: React.FC<GistConfigModalProps> = ({ isOpen, onClos
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2500);
     setFeedbackMsg({
-      text: `📋 已复制${mode === 'full' ? '【教师协作】' : '【数据源】'}链接，链接不含凭据；上传前需自行配置 Token。`,
+      text: `📋 已复制${mode === 'full' ? '【教师协作】' : '【数据源】'}链接，${mode === 'full' ? '链接含 Token，打开后输入编辑密码即可协作。' : '此链接不含 Token。'}`,
       type: 'success'
     });
   };
@@ -423,31 +423,31 @@ export const GistConfigModal: React.FC<GistConfigModalProps> = ({ isOpen, onClos
                   如何让同事无缝加入并共同使用此数据源？
                 </h4>
                 <p>
-                  只需复制下方系统生成的<strong>【机构专属协同网址】</strong>发送给同事，同事在浏览器中打开该网址，系统将<strong>自动绑定此 Gist 仓库</strong>，同事无需手动复制粘贴 Gist ID。每位老师仍需自行配置有权访问该 Gist 的 Token。链接会暴露数据源位置，请仅分享给有权查看全校资料的同事；此前分享过带 Token 的链接时，请在 GitHub 撤销旧 Token 并重新配置。
+                  只需复制下方系统生成的<strong>【机构专属协同网址】</strong>发送给同事，同事在浏览器中打开该网址，系统将<strong>自动绑定此 Gist 仓库</strong>，同事无需手动复制粘贴 Gist ID。教师协作链接包含 Token，老师打开后即可载入数据，输入编辑密码后修改和上传。任何持有该链接的人都可能提取 Token 并访问云端数据，请只发给有权访问全校资料的老师。
                 </p>
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800">
-                    🔗 全功能协同网址 (仅包含 Gist ID；上传需自行配置 Token)
+                    🔗 含 Token 的教师协作链接（修改前需密码）
                   </label>
                   <span className="text-[11px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded">
-                    推荐内部教师使用
+                    仅限授权教师
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <input
-                    type="text"
+                    type="password"
                     readOnly
-                    value={getShareUrl('full') || '请先在【云端连接配置】中填写 Gist ID'}
+                    value={gistConfig.token ? getShareUrl('full') : '请先保存 Token 和 Gist ID'}
                     className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-600 select-all"
                   />
                   <button
                     type="button"
                     onClick={() => handleCopyShareLink('full')}
-                    disabled={!gistConfig.gistId}
+                    disabled={!gistConfig.gistId || !gistConfig.token}
                     className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-lg text-xs font-semibold flex items-center shrink-0 cursor-pointer shadow-xs"
                   >
                     {isCopied ? (
@@ -456,7 +456,7 @@ export const GistConfigModal: React.FC<GistConfigModalProps> = ({ isOpen, onClos
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 mr-1" /> 复制协作链接
+                        <Copy className="w-3.5 h-3.5 mr-1" /> 复制含 Token 教师链接
                       </>
                     )}
                   </button>

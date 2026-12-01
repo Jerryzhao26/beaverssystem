@@ -1,3 +1,4 @@
+import { requestEditAccess } from '../utils/editAccess';
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { readScheduleBackup, saveScheduleBackup, SCHEDULING_EVENT } from '../utils/scheduling';
@@ -29,6 +30,7 @@ export function SchedulingView({ onEnterScores }: { onEnterScores: (lesson: Less
   const classId = schedule?.scoreClassId || '';
   const linkedClass = classes.find(c => c.id === classId);
   const updateLink = (id: string) => {
+    if (!requestEditAccess()) return;
     saveScheduleBackup({ ...backup, schedules: schedules.map((s: any) => s.id === scheduleId ? { ...s, scoreClassId: id } : s) });
     window.dispatchEvent(new CustomEvent(SCHEDULING_EVENT, { detail: { remote: true } }));
   };
@@ -41,7 +43,7 @@ export function SchedulingView({ onEnterScores }: { onEnterScores: (lesson: Less
     } catch (error) { setMessage(error instanceof Error ? error.message : '创建班级失败'); }
   };
   const importBackup = async (file?: File) => {
-    if (!file) return;
+    if (!file || !requestEditAccess()) return;
     try {
       const data = JSON.parse(await file.text());
       saveScheduleBackup(data);

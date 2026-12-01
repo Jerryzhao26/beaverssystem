@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
+import { isEditAuthorized, subscribeEditAccess, requestEditAccess, lockEditing } from '../utils/editAccess';
 import { useApp } from '../context/AppContext';
 import { ActiveTab } from '../types';
 import { CloudSyncButtons } from './CloudSyncButtons';
@@ -29,6 +30,7 @@ export const NavigationHeader: React.FC<NavigationHeaderProps> = ({
   onOpenSettings,
   onOpenGistSync
 }) => {
+  const editAuthorized = useSyncExternalStore(subscribeEditAccess, isEditAuthorized, () => false);
   const {
     students,
     scoreRecords,
@@ -113,6 +115,7 @@ export const NavigationHeader: React.FC<NavigationHeaderProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <button type="button" className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300" onClick={() => editAuthorized ? lockEditing() : requestEditAccess()}>{editAuthorized ? '锁定编辑' : '解锁编辑'}</button>
             {/* Direct Dual Action Buttons: 同步合并 (Push & Merge) + 拉取数据 (Pull) */}
             <CloudSyncButtons variant="header" />
           </div>

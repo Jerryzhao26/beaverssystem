@@ -1,3 +1,5 @@
+import { EditAccessDialog } from './components/EditAccessDialog';
+import { requestEditAccess, isEditAuthorized } from './utils/editAccess';
 import { SchedulingView, LessonSelection } from './components/SchedulingView';
 import { subscribeStorage, storageFailed } from './utils/storage';
 /**
@@ -33,7 +35,28 @@ const MainAppContent: React.FC = () => {
   } = useApp();
 
   return (
-    <div className="min-h-screen bg-slate-100/70 text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen bg-slate-100/70 text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white"
+      onClickCapture={event => {
+        const target = event.target as HTMLElement;
+        if (target.closest('[data-edit-auth]')) return;
+        const fileInput = target.closest('label')?.querySelector<HTMLInputElement>('input[type="file"]') ||
+          (target instanceof HTMLInputElement && target.type === 'file' ? target : null);
+        if (fileInput && !isEditAuthorized()) {
+          if (!requestEditAccess(() => fileInput.click())) { event.preventDefault(); event.stopPropagation(); }
+          return;
+        }
+        const button = target.closest('button');
+        if (!button || button.textContent === '解锁编辑' || button.textContent === '锁定编辑' || isEditAuthorized()) return;
+        if (/保存|同步合并|创建|新建|建立|添加|修改|编辑|删除|清空|重置|恢复|导入|转班|停学|复学|结业|确认|一键应用/.test(button.textContent || '')) {
+          if (!requestEditAccess(() => button.click())) { event.preventDefault(); event.stopPropagation(); }
+        }
+      }}
+      onSubmitCapture={event => {
+        const form = event.target as HTMLFormElement;
+        if (form.closest('[data-edit-auth]')) return;
+        if (!requestEditAccess(() => form.requestSubmit())) { event.preventDefault(); event.stopPropagation(); }
+      }}>
+      <EditAccessDialog />
       {/* Top Header */}
       <NavigationHeader activeTab={activeTab} setActiveTab={setActiveTab} />
 

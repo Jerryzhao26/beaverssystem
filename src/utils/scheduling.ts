@@ -1,3 +1,4 @@
+import { isEditAuthorized, verifyEditPassword, lockEditing, subscribeEditAccess } from './editAccess';
 import { persistItem } from './storage';
 
 export const SCHEDULING_KEY = 'beavers_school_scheduling_v1';
@@ -80,4 +81,4 @@ export function saveScheduleBackup(backup: any): void {
 
 // The scheduling page is served under the same new site, so it can share the
 // existing scheduling engine while using this database and the common Gist sync.
-if (typeof window !== 'undefined') (window as any).BeaversSchoolScheduling = { readBackup: readScheduleBackup, saveBackup: saveScheduleBackup };
+if (typeof window !== 'undefined') (window as any).BeaversSchoolScheduling = { readBackup: readScheduleBackup, saveBackup: saveScheduleBackup, isAuthorized: isEditAuthorized, verify: verifyEditPassword, lock: lockEditing, subscribe: subscribeEditAccess };

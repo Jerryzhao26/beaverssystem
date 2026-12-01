@@ -129,7 +129,10 @@ export function parseGistUrlParams(): UrlGistParams {
     hashParams.get('gist') ||
     hashParams.get('id');
 
-  // Never accept credentials from links, including older shared URLs.
+  // Only explicitly generated teacher links carry credentials in the fragment.
+  const teacherGist = hashParams.get('teacher') === '1' ? extractGistId(hashParams.get('gistId') || '') : '';
+  const teacherToken = teacherGist ? normalizeGithubToken(hashParams.get('token') || '') : '';
+  // Remove credentials from the address bar after accepting the invitation.
   let removedCredential = false;
   for (const key of ['token', 'pat']) {
     if (url.searchParams.has(key) || hashParams.has(key)) removedCredential = true;
@@ -144,11 +147,12 @@ export function parseGistUrlParams(): UrlGistParams {
   const autoSyncParam = searchParams.get('autoSync') || hashParams.get('autoSync');
   const autoPullParam = searchParams.get('autoPull') || hashParams.get('autoPull');
 
-  if (rawGistId) {
-    const cleanId = extractGistId(rawGistId);
+  if (teacherGist || rawGistId) {
+    const cleanId = teacherGist || extractGistId(rawGistId);
     if (cleanId) {
       return {
         gistId: cleanId,
+        token: teacherToken || undefined,
         autoSync: autoSyncParam !== null ? autoSyncParam === 'true' || autoSyncParam === '1' : true,
         autoPull: autoPullParam !== null ? autoPullParam === 'true' || autoPullParam === '1' : true,
         hasUrlBinding: true,
@@ -169,6 +173,7 @@ export function generateGistShareUrl(params: {
   autoPull?: boolean;
   mode?: 'full' | 'readonly';
   useHash?: boolean;
+  includeToken?: boolean;
 }): string {
   if (typeof window === 'undefined') return '';
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
@@ -188,6 +193,13 @@ export function generateGistShareUrl(params: {
     urlParams.set('autoPull', params.autoPull ? 'true' : 'false');
   } else {
     urlParams.set('autoPull', 'true');
+  }
+
+  if (params.includeToken && params.mode === 'full' && params.token?.trim()) {
+    urlParams.set('teacher', '1');
+    urlParams.set('token', normalizeGithubToken(params.token));
+    urlParams.set('autoSync', 'false');
+    return `${baseUrl}#${urlParams.toString()}`;
   }
 
   if (params.useHash) {

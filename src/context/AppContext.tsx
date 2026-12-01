@@ -1,3 +1,4 @@
+import { guardEditing, isEditAuthorized, subscribeEditAccess } from '../utils/editAccess';
 import { getScheduling, applyScheduling, SCHEDULING_EVENT } from '../utils/scheduling';
 import { studentCounts } from '../utils/studentCounts';
 import { buildJointPlan, rosterVersion, type Row as JointRow, type ClassChoice, type StudentChoice } from '../utils/jointImport';
@@ -227,6 +228,9 @@ const normalizeClass = (c: any): ClassGroup => {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [editRevision, setEditRevision] = useState(0);
+  useEffect(() => subscribeEditAccess(() => setEditRevision(v => v + 1)), []);
+  const incomingGistParams = useRef<ReturnType<typeof parseGistUrlParams> | null>(null);
   const [scheduleRevision, setScheduleRevision] = useState(0);
   useEffect(() => {
     const changed = () => setScheduleRevision(v => v + 1);
@@ -871,6 +875,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const getShareUrl = (mode: 'full' | 'readonly' = 'full') => {
     return generateGistShareUrl({
       gistId: gistConfig.gistId,
+      token: gistConfig.token,
+      includeToken: mode === 'full',
       autoSync: false,
       autoPull: true,
       mode
@@ -879,7 +885,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   useEffect(() => {
     const initGistSync = async () => {
-      const urlParams = parseGistUrlParams();
+      const urlParams = incomingGistParams.current ||= parseGistUrlParams();
 
       if (urlParams.hasUrlBinding && urlParams.gistId) {
         const targetToken = urlParams.token !== undefined ? urlParams.token : (gistConfig.token || '');
@@ -919,7 +925,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   useEffect(() => {
-    if (isInitialMountRef.current || isPullingRef.current) return;
+    if (!isEditAuthorized() || isInitialMountRef.current || isPullingRef.current) return;
     if (!gistConfig.autoSync || !gistConfig.token || !gistConfig.gistId) return;
 
     if (autoSaveTimerRef.current) {
@@ -964,6 +970,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     };
   }, [
+    editRevision,
     scheduleRevision,
     rawClasses,
     rawStudents,
@@ -2802,7 +2809,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   return (
     <AppContext.Provider
-      value={{
+      value={guardEditing({
         classes,
         students,
         scoreRecords,
@@ -2873,7 +2880,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         resetToDemoData,
         exportDataToJson,
         importDataFromJson,
-      }}
+      })}
     >
       {children}
     </AppContext.Provider>
