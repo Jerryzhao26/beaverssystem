@@ -1,5 +1,5 @@
 import { EditAccessDialog } from './components/EditAccessDialog';
-import { requestEditAccess, isEditAuthorized } from './utils/editAccess';
+import { requestEditAccess, isEditAuthorized, isEditActionLabel } from './utils/editAccess';
 import { SchedulingView, LessonSelection } from './components/SchedulingView';
 import { subscribeStorage, storageFailed } from './utils/storage';
 /**
@@ -47,7 +47,7 @@ const MainAppContent: React.FC = () => {
         }
         const button = target.closest('button');
         if (!button || button.textContent === '解锁编辑' || button.textContent === '锁定编辑' || isEditAuthorized()) return;
-        if (/保存|同步合并|创建|新建|建立|添加|修改|编辑|删除|清空|重置|恢复|导入|转班|停学|复学|结业|确认|一键应用/.test(button.textContent || '')) {
+        if (isEditActionLabel(button.textContent || '')) {
           if (!requestEditAccess(() => button.click())) { event.preventDefault(); event.stopPropagation(); }
         }
       }}

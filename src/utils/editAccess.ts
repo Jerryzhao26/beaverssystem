@@ -30,8 +30,14 @@ export function requestEditAccess(afterUnlock?: () => void): boolean {
   return false;
 }
 
+// Confirmation alone can dismiss read-only UI, such as the pull result dialog.
+// Write confirmations still match their operation (for example 确认删除).
+export function isEditActionLabel(label: string): boolean {
+  return /保存|上传|同步合并|创建|新增|新建|建立|添加|修改|编辑|删除|清空|重置|恢复|导入|转班|停学|复学|结业|一键应用/.test(label.replace(/\s+/g, ''));
+}
+
 const writeMethods = new Set([
-  'updateGistConfig', 'pushToGist', 'purePullFromGist', 'syncAndMergeGist',
+  'updateGistConfig', 'pushToGist', 'syncAndMergeGist',
   'manualSaveAndPushToCloud', 'createAndLinkGist', 'addScoreBatch', 'addScoreBatchAndSync',
   'updateScoreRecord', 'deleteScoreRecord', 'deleteScoreBatch', 'addClass', 'addClassAndSync',
   'batchAddClasses', 'commitJointRoster', 'updateClass', 'updateClassAndSync', 'deleteClass',
