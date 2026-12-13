@@ -46,7 +46,7 @@ test('smart sync shows merge and upload, waits for confirmation and normalizes t
   let releaseUpload!: (res: Response) => void;
   let announceUpload!: () => void;
   const uploading = new Promise<void>(resolve => { announceUpload = resolve; });
-  globalThis.fetch = (async (_url, init = {}) => {
+  globalThis.fetch = (async (_url: any, init: RequestInit = {}) => {
     assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer test-token');
     if (init.method === 'PATCH') {
       announceUpload();
@@ -69,7 +69,7 @@ test('smart sync shows merge and upload, waits for confirmation and normalizes t
 test('a failed history read reports the failure and never uploads a partial merge', async () => {
   const updates: GistSyncProgress[] = [];
   let patches = 0;
-  globalThis.fetch = (async (url, init = {}) => {
+  globalThis.fetch = (async (url: any, init: RequestInit = {}) => {
     if (init.method === 'PATCH') { patches++; return response({}); }
     return String(url).startsWith('https://api.github.com/') ? response({ files: {
       [filename]: { content: JSON.stringify(db()) },
@@ -84,7 +84,7 @@ test('a failed history read reports the failure and never uploads a partial merg
 });
 
 test('rate limiting is distinguished from invalid write credentials', async () => {
-  globalThis.fetch = (async (_url, init = {}) => init.method === 'PATCH'
+  globalThis.fetch = (async (_url: any, init: RequestInit = {}) => init.method === 'PATCH'
     ? response({ message: 'secondary rate limit' }, 403)
     : response({ files: { [filename]: { content: JSON.stringify(db()) } } })) as typeof fetch;
   const result = await pushDataToGistWithSmartMerge('test-token', gist, { ...db(), classes: [{ id: 'new', name: '班级', updatedAt: 10 }] });
