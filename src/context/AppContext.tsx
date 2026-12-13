@@ -1,3 +1,4 @@
+import type { GistSyncProgress } from '../utils/gistSync';
 import { guardEditing, isEditAuthorized, subscribeEditAccess } from '../utils/editAccess';
 import { getScheduling, applyScheduling, SCHEDULING_EVENT } from '../utils/scheduling';
 import { studentCounts } from '../utils/studentCounts';
@@ -64,6 +65,7 @@ interface AppContextType {
   gistConfig: GistConfig;
   updateGistConfig: (cfg: Partial<GistConfig>) => void;
   isSyncingGist: boolean;
+  gistSyncProgress: GistSyncProgress | null;
   gistLastMessage: string | null;
   autoSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
   latestMergeReport: MergeReport | null;
@@ -365,6 +367,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // GitHub Gist Cloud Sync State
   const [gistConfig, setGistConfig] = useState<GistConfig>(() => getStoredGistConfig());
   const [isSyncingGist, setIsSyncingGist] = useState<boolean>(false);
+  const [gistSyncProgress, setGistSyncProgress] = useState<GistSyncProgress | null>(null);
+  const reportGistProgress = (next: GistSyncProgress) => {
+    setGistSyncProgress(current => current && current.startedAt > next.startedAt ? current : next);
+  };
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [gistLastMessage, setGistLastMessage] = useState<string | null>(null);
   const [latestMergeReport, setLatestMergeReport] = useState<MergeReport | null>(null);
@@ -414,6 +420,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const closeGistConfigModal = () => setIsGistConfigModalOpen(false);
 
   const isPullingRef = useRef<boolean>(false);
+  const backgroundReadRef = useRef(false);
   const isInitialMountRef = useRef<boolean>(true);
   const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -559,7 +566,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         persistItem(STORAGE_KEYS.RECORDS, JSON.stringify(published));
       }
       const fullData = getFullDatabaseObject();
-      const res = await pushDataToGistWithSmartMerge(tokenToUse, gistIdToUse, fullData, filenameToUse, true);
+      const res = await pushDataToGistWithSmartMerge(tokenToUse, gistIdToUse, fullData, filenameToUse, true, reportGistProgress);
       if (res.success) {
         if (res.data) {
           applyMergedData(res.data);
@@ -684,7 +691,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     try {
-      const res = await pullDataFromGist(tokenToUse, gistIdToUse, filenameToUse);
+      const res = await pullDataFromGist(tokenToUse, gistIdToUse, filenameToUse, reportGistProgress);
       if (res.success && res.data) {
         const currentLocal = getFullDatabaseObject();
         const { merged, report } = mergeDatasets(currentLocal, res.data);
@@ -792,7 +799,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setGistLastMessage('正在从 GitHub Gist 纯粹拉取云端数据并刷新本地...');
 
     try {
-      const res = await pullDataFromGist(tokenToUse, gistIdToUse, filenameToUse);
+      const res = await pullDataFromGist(tokenToUse, gistIdToUse, filenameToUse, reportGistProgress);
       if (res.success && res.data) {
         applyMergedData(res.data, true);
 
@@ -943,7 +950,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -990,7 +998,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!gistConfig.gistId || !gistConfig.autoPullOnLoad) return;
 
     const performBackgroundSync = async () => {
-      if (isPullingRef.current || autoSaveStatus === 'saving') return;
+      if (backgroundReadRef.current || isPullingRef.current || isSyncingGist || autoSaveStatus === 'saving' || document.visibilityState === 'hidden') return;
+      backgroundReadRef.current = true;
       try {
         const remoteRes = await pullDataFromGist(
           gistConfig.token,
@@ -1007,8 +1016,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
       } catch {
-        // background sync silence
-      }
+        // Background failures are reported by an explicit refresh/sync.
+      } finally { backgroundReadRef.current = false; }
     };
 
     const interval = setInterval(performBackgroundSync, 15000);
@@ -1031,6 +1040,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     gistConfig.gistId,
     gistConfig.token,
     gistConfig.autoPullOnLoad,
+    isSyncingGist,
     rawClasses,
     rawStudents,
     rawScoreRecords,
@@ -1177,7 +1187,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -1521,7 +1532,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -1692,7 +1704,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -1887,7 +1900,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -2106,7 +2120,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -2280,7 +2295,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig.token,
         gistConfig.gistId,
         fullLocalData,
-        gistConfig.filename || DEFAULT_GIST_FILENAME
+        gistConfig.filename || DEFAULT_GIST_FILENAME,
+        false, reportGistProgress
       );
 
       if (res.success) {
@@ -2820,6 +2836,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         gistConfig,
         updateGistConfig,
         isSyncingGist,
+        gistSyncProgress,
         gistLastMessage,
         autoSaveStatus,
         latestMergeReport,
@@ -2894,3 +2911,4 @@ export const useApp = () => {
   }
   return context;
 };
+

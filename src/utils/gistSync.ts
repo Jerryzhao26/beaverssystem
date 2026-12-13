@@ -1,3 +1,4 @@
+import { requestGistJson, requestGistText } from './gistTransport';
 import { mergeScheduling } from './scheduling';
 import {
   ClassGroup,
@@ -9,6 +10,24 @@ import {
   ClassUpdateDetail,
   ScoreUpdateDetail
 } from '../types';
+
+export interface GistSyncProgress {
+  phase: 'metadata' | 'files' | 'merge' | 'upload' | 'complete' | 'error';
+  message: string;
+  startedAt: number;
+  finishedAt?: number;
+  completedFiles?: number;
+  totalFiles?: number;
+}
+export type GistProgressListener = (progress: GistSyncProgress) => void;
+type ProgressReporter = (phase: GistSyncProgress['phase'], message: string, completedFiles?: number, totalFiles?: number) => void;
+function createProgressReporter(listener?: GistProgressListener): ProgressReporter {
+  const startedAt = Date.now();
+  return (phase, message, completedFiles, totalFiles) => listener?.({
+    phase, message, startedAt, completedFiles, totalFiles,
+    ...(phase === 'complete' || phase === 'error' ? { finishedAt: Date.now() } : {})
+  });
+}
 
 export interface GistConfig {
   token: string;
@@ -738,7 +757,7 @@ export async function createGistOnGitHub(
       },
     };
 
-    const res = await fetch('https://api.github.com/gists', {
+    const { response: res, data: json } = await requestGistJson('https://api.github.com/gists', {
       method: 'POST',
       headers: {
         'Accept': 'application/vnd.github+json',
@@ -747,10 +766,10 @@ export async function createGistOnGitHub(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
-    });
+    }, '创建云端数据库');
 
     if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
+      const errJson = json;
       const errMsg = errJson?.message || `HTTP ${res.status}: ${res.statusText}`;
       if (res.status === 401) {
         return { success: false, message: 'GitHub Token 无效或已过期，请检查 Token 权限（需勾选 gist 权限）' };
@@ -758,7 +777,6 @@ export async function createGistOnGitHub(
       return { success: false, message: `创建 Gist 失败: ${errMsg}` };
     }
 
-    const json = await res.json();
     const newGistId = json.id;
     const gistUrl = json.html_url;
 
@@ -787,7 +805,7 @@ export async function pushDataToGist(
   filename: string = DEFAULT_GIST_FILENAME,
   removeFiles: string[] = []
 ): Promise<GistSyncResult> {
-  const cleanToken = token.trim();
+  const cleanToken = normalizeGithubToken(token);
   const cleanGistId = extractGistId(gistId);
 
   if (!cleanToken) {
@@ -808,7 +826,7 @@ export async function pushDataToGist(
       },
     };
 
-    const res = await fetch(`https://api.github.com/gists/${cleanGistId}`, {
+    const { response: res, data: json } = await requestGistJson(`https://api.github.com/gists/${cleanGistId}`, {
       method: 'PATCH',
       headers: {
         'Accept': 'application/vnd.github+json',
@@ -817,13 +835,16 @@ export async function pushDataToGist(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
-    });
+    }, '上传云端数据');
 
     if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
+      const errJson = json;
       const errMsg = errJson?.message || `HTTP ${res.status}: ${res.statusText}`;
       if (res.status === 404) {
         return { success: false, message: '找不到指定的 Gist ID，可能已被删除或 ID 填写错误' };
+      }
+      if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit|abuse|secondary rate/i.test(errMsg)))) {
+        return { success: false, message: `GitHub 请求频次受限 (HTTP ${res.status})，请稍后重试；本地数据仍保留。` };
       }
       if (res.status === 401 || res.status === 403) {
         return { success: false, message: 'Token 权限不足或无效，无法更新该 Gist（需具备 gist 写入权限）' };
@@ -831,7 +852,6 @@ export async function pushDataToGist(
       return { success: false, message: `同步到 Gist 失败: ${errMsg}` };
     }
 
-    const json = await res.json();
     return {
       success: true,
       message: '✅ 数据已成功同步推送到 GitHub Gist！',
@@ -899,9 +919,20 @@ export function formatFriendlyNetworkError(rawMsg: string): string {
  * Pulls/fetches data from a GitHub Gist (clean CORS safe with fallbacks)
  */
 export async function pullDataFromGist(
+  token: string, gistId: string, filename = DEFAULT_GIST_FILENAME, onProgress?: GistProgressListener
+): Promise<GistSyncResult> {
+  const report = createProgressReporter(onProgress);
+  report('metadata', '正在连接 GitHub，读取云端文件目录');
+  const result = await pullDataFromGistCore(token, gistId, filename, report);
+  report(result.success ? 'complete' : 'error', result.message);
+  return result;
+}
+
+async function pullDataFromGistCore(
   token: string,
   gistId: string,
-  filename: string = DEFAULT_GIST_FILENAME
+  filename: string,
+  report: ProgressReporter
 ): Promise<GistSyncResult> {
   const cleanToken = normalizeGithubToken(token);
   const cleanGistId = extractGistId(gistId);
@@ -919,18 +950,13 @@ export async function pullDataFromGist(
     }
 
     const cacheBuster = `_t=${Date.now()}`;
-    let res: Response;
-    try {
-      res = await fetch(`https://api.github.com/gists/${cleanGistId}?${cacheBuster}`, {
-        method: 'GET',
-        headers,
-      });
-    } catch (fetchErr: any) {
-      throw fetchErr;
-    }
+    const { response: res, data: json } = await requestGistJson(
+      `https://api.github.com/gists/${cleanGistId}?${cacheBuster}`,
+      { method: 'GET', headers }, '读取云端文件目录'
+    );
 
     if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
+      const errJson = json;
       const errMsg = errJson?.message || `HTTP ${res.status}: ${res.statusText}`;
       if (res.status === 404) {
         return {
@@ -938,13 +964,15 @@ export async function pullDataFromGist(
           message: '未找到指定 Gist，请检查 Gist ID 是否正确；若为私有 Gist 请提供具备 gist 权限的 GitHub Token'
         };
       }
+      if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit|abuse|secondary rate/i.test(errMsg)))) {
+        return { success: false, message: `GitHub 请求频次受限 (HTTP ${res.status})，请稍后重试。` };
+      }
       if (res.status === 403) {
-        return { success: false, message: `GitHub API 访问频次受限 (${errMsg})，建议填写 GitHub Token` };
+        return { success: false, message: `GitHub 拒绝读取 (${errMsg})，请检查 Token 的权限或有效期` };
       }
       return { success: false, message: `从 Gist 拉取失败: ${errMsg}` };
     }
 
-    const json = await res.json();
     if (json.truncated) return { success: false, message: '云端文件列表不完整，已停止同步。请先导出备份并整理云端历史。' };
     const files = json.files || {};
     
@@ -952,23 +980,27 @@ export async function pullDataFromGist(
     const baseName = files[filename] ? filename : Object.keys(files).find(k => k.endsWith('.json') && !k.includes('.changes.'));
     if (!baseName) return { success: false, message: `Gist 中未找到基础数据文件（期望: ${filename}）` };
 
+    const changeNames = Object.keys(files).filter(k => k.startsWith(changePrefix)).sort();
+    const totalFiles = changeNames.length + 1;
+    let completedFiles = 0;
+    report('files', `正在读取云端数据文件 0 / ${totalFiles}`, 0, totalFiles);
     const readFile = async (name: string) => {
       const file = files[name];
       let content = file.content;
       if (file.truncated || typeof content !== 'string') {
         if (!file.raw_url) throw new Error(`无法完整读取数据文件: ${name}`);
-        const raw = await fetch(`${file.raw_url}${file.raw_url.includes('?') ? '&' : '?'}_t=${Date.now()}`);
-        if (!raw.ok) throw new Error(`读取数据文件失败: ${name} (HTTP ${raw.status})`);
-        content = await raw.text();
+        content = await requestGistText(`${file.raw_url}${file.raw_url.includes('?') ? '&' : '?'}_t=${Date.now()}`, '读取云端完整数据文件');
       }
       const data = JSON.parse(content);
       if (!data || !['classes', 'students', 'scoreRecords'].some(key => Array.isArray(data[key]))) {
         throw new Error(`数据文件格式不符合要求: ${name}`);
       }
+      completedFiles++;
+      report('files', `已读取云端数据文件 ${completedFiles} / ${totalFiles}`, completedFiles, totalFiles);
       return data;
     };
     let parsed = await readFile(baseName);
-    const changeNames = Object.keys(files).filter(k => k.startsWith(changePrefix)).sort();
+
     // Read sequentially to avoid flooding the API for large histories. Never silently skip a failed change.
     for (const name of changeNames) parsed = mergeDatasets(parsed, await readFile(name)).merged;
 
@@ -995,13 +1027,25 @@ export async function pullDataFromGist(
  * Intelligent Smart Push
  */
 export async function pushDataToGistWithSmartMerge(
+  token: string, gistId: string, localData: any, filename = DEFAULT_GIST_FILENAME,
+  includeLocalOnly = false, onProgress?: GistProgressListener
+): Promise<GistSyncResult & { report?: MergeReport }> {
+  const report = createProgressReporter(onProgress);
+  report('metadata', '上传前正在连接 GitHub，读取云端最新数据');
+  const result = await pushDataToGistWithSmartMergeCore(token, gistId, localData, filename, includeLocalOnly, report);
+  report(result.success ? 'complete' : 'error', result.message);
+  return result;
+}
+
+async function pushDataToGistWithSmartMergeCore(
   token: string,
   gistId: string,
   localData: any,
-  filename: string = DEFAULT_GIST_FILENAME,
-  includeLocalOnly: boolean = false
+  filename: string,
+  includeLocalOnly: boolean,
+  report: ProgressReporter
 ): Promise<GistSyncResult & { report?: MergeReport }> {
-  const cleanToken = token.trim();
+  const cleanToken = normalizeGithubToken(token);
   const cleanGistId = extractGistId(gistId);
 
   if (!cleanToken) {
@@ -1012,11 +1056,14 @@ export async function pushDataToGistWithSmartMerge(
   }
 
   try {
-    const remoteResult = await pullDataFromGist(cleanToken, cleanGistId, filename);
+    const remoteResult = await pullDataFromGist(cleanToken, cleanGistId, filename, progress => {
+      if (progress.phase !== 'complete' && progress.phase !== 'error') report(progress.phase, progress.message, progress.completedFiles, progress.totalFiles);
+    });
 
     if (!remoteResult.success || !remoteResult.data || !remoteResult.completeRead) {
       return { success: false, message: `未能完整读取云端，已停止上传以保护现有数据。${remoteResult.message}` };
     }
+    report('merge', '云端读取完成，正在合并本机与其他老师的数据');
     const cloudLocal = { ...localData, scoreRecords: (localData.scoreRecords || [])
       .filter((r: ScoreRecord) => includeLocalOnly || !r.localOnly)
       .map((r: ScoreRecord) => includeLocalOnly ? { ...r, localOnly: false } : r) };
@@ -1034,6 +1081,7 @@ export async function pushDataToGistWithSmartMerge(
     const compact = (remoteResult.changeFiles?.length || 0) >= 50;
     // Compact only the files included in this read. Concurrent new files remain untouched.
     // Concurrent checkpoints are also safe: each has a unique name and merges by record timestamps.
+    report('upload', compact ? '正在上传合并后的云端快照并整理历史' : `正在上传本次更新（包含 ${delta.scoreRecords.length} 条成绩记录及相关档案）`);
     const pushResult = await pushDataToGist(cleanToken, cleanGistId, compact ? cloudMerged : delta, changeName, compact ? remoteResult.changeFiles : []);
     if (!pushResult.success) return pushResult;
 
@@ -1055,3 +1103,4 @@ export async function pushDataToGistWithSmartMerge(
     };
   }
 }
+

@@ -1,3 +1,4 @@
+import { SyncProgressBanner } from './components/SyncProgressBanner';
 import { EditAccessDialog } from './components/EditAccessDialog';
 import { requestEditAccess, isEditAuthorized, isEditActionLabel } from './utils/editAccess';
 import { SchedulingView, LessonSelection } from './components/SchedulingView';
@@ -59,6 +60,7 @@ const MainAppContent: React.FC = () => {
       <EditAccessDialog />
       {/* Top Header */}
       <NavigationHeader activeTab={activeTab} setActiveTab={setActiveTab} />
+      <SyncProgressBanner />
 
       {hasStorageError && <div role="alert" className="p-4 bg-rose-100 text-rose-900 text-sm">
         本地保存失败，部分修改可能尚未保存。请保持此页面打开，在数据管理中导出完整 JSON 备份，再检查浏览器存储空间和权限。
@@ -114,4 +116,5 @@ export default function App() {
     </AppProvider>
   );
 }
+
 

@@ -1,3 +1,4 @@
+import { SyncProgressBanner } from './SyncProgressBanner';
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -178,6 +179,7 @@ export const GistConfigModal: React.FC<GistConfigModalProps> = ({ isOpen, onClos
           </button>
         </div>
 
+        <div className="shrink-0"><SyncProgressBanner /></div>
         {/* Navigation Subtabs */}
         <div className="px-6 pt-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
           <div className="flex space-x-2">
@@ -563,3 +565,4 @@ export const GistConfigModal: React.FC<GistConfigModalProps> = ({ isOpen, onClos
     </div>
   );
 };
+
