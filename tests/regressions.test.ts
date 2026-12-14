@@ -4,6 +4,7 @@ import { calculateStudentStats, getScorePercentage, getPercentageDelta } from '.
 import { mergeDatasets, databaseEquals, DEFAULT_GIST_FILENAME as filename, pushDataToGistWithSmartMerge, pullDataFromGist } from '../src/utils/gistSync';
 import { emptyEntryRow, fillEmptyScores, restoreEntryRows, isValidScoreInput, sameExam, prepareScoreBatch, entryDraftKey, readEntryDraft } from '../src/utils/scoreEntry';
 import { ScoreRecord, Student } from '../src/types';
+import { decodeGistData } from '../src/utils/gistCodec';
 
 const student = { id: 's1', name: '测试学员', classId: 'c1', currentLevel: 'BF1' } as Student;
 const score = (id: string, mark = 80, maximum = 100, date = '2026-09-01', time = 1): ScoreRecord => ({
@@ -172,6 +173,65 @@ test('ten history files compact even without new edits and retain all scores', a
   assert.equal(databaseEquals(before.data, after.data), true);
   await pushDataToGistWithSmartMerge('mock-token', gistId, after.data);
   assert.equal(mock.patches, 1);
+});
+
+test('score-only updates omit unchanged timetable entries but retain edits and deletions', async () => {
+  const unchanged = { id: 'same', modifiedAt: 1, value: { lessons: ['复习考试'] } };
+  const changed = { id: 'edited', modifiedAt: 1, value: { lessons: ['旧课'] } };
+  const deleted = { id: 'deleted', modifiedAt: 1, value: { lessons: ['取消'] } };
+  const remote = { ...db(), scheduling: { schedules: [unchanged, changed, deleted] } };
+  const mock = fakeGist(remote);
+  const local = { ...db([score('new-score')]), scheduling: { schedules: [unchanged,
+    { ...changed, modifiedAt: 2, value: { lessons: ['新课'] } }, { ...deleted, modifiedAt: 2, deleted: true }] } };
+  const result = await pushDataToGistWithSmartMerge('mock-token', gistId, local);
+  assert.equal(result.success, true);
+  const journal = Object.entries(mock.files).find(([name]) => name !== filename)![1];
+  const delta = await decodeGistData(journal.content);
+  assert.deepEqual(delta.scheduling.schedules.map((item: any) => item.id).sort(), ['deleted', 'edited']);
+  const pulled = await pullDataFromGist('mock-token', gistId);
+  assert.equal(databaseEquals(pulled.data, result.data), true);
+});
+
+for (const largeBase of [false, true]) test(`legacy large files migrate once and later reads never use raw downloads (large base: ${largeBase})`, async () => {
+  const large = { ...db([score('remote')]), scheduling: { schedules: Array.from({ length: 6000 }, (_, i) => ({
+    id: `schedule-${i}`, modifiedAt: 1, value: { lessons: ['复习考试'.repeat(60)] }
+  })) } };
+  const oldHistory = filename + '.changes.large.json';
+  const files: Record<string, { content: string }> = {
+    [filename]: { content: JSON.stringify(largeBase ? large : db(), null, 2) },
+    [oldHistory]: { content: JSON.stringify(large, null, 2) }
+  };
+  let rawRequests = 0;
+  let blockRaw = false;
+  globalThis.fetch = (async (url: any, options: any = {}) => {
+    if (options.method === 'PATCH') {
+      for (const [name, value] of Object.entries(JSON.parse(options.body).files)) {
+        if (value === null) delete files[name]; else files[name] = value as { content: string };
+      }
+      return new Response(JSON.stringify({ html_url: 'mock-gist' }));
+    }
+    if (String(url).startsWith('https://example.test/raw/')) {
+      rawRequests++;
+      if (blockRaw) throw new Error('raw host blocked');
+      const name = decodeURIComponent(new URL(String(url)).pathname.slice('/raw/'.length));
+      return new Response(files[name].content);
+    }
+    return new Response(JSON.stringify({ files: Object.fromEntries(Object.entries(files).map(([name, file]) => [name,
+      new TextEncoder().encode(file.content).length > 1_000_000
+        ? { truncated: true, raw_url: `https://example.test/raw/${encodeURIComponent(name)}` }
+        : file])) }));
+  }) as typeof fetch;
+  const migrated = await pushDataToGistWithSmartMerge('mock-token', gistId, large);
+  assert.equal(migrated.success, true);
+  assert.equal(rawRequests, largeBase ? 2 : 1);
+  assert.equal(oldHistory in files, false);
+  assert.equal(Object.keys(files).length, 2);
+  blockRaw = true;
+  const before = rawRequests;
+  const pulled = await pullDataFromGist('mock-token', gistId);
+  assert.equal(pulled.success, true);
+  assert.equal(rawRequests, before);
+  assert.equal(databaseEquals(pulled.data, migrated.data), true);
 });
 
 test('local-only scores are excluded automatically and released by explicit upload', async () => {

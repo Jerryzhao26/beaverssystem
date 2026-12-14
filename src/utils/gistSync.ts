@@ -1,4 +1,5 @@
 import { requestGistJson, requestGistText } from './gistTransport';
+import { encodeGistData, decodeGistData } from './gistCodec';
 import { mergeScheduling } from './scheduling';
 import {
   ClassGroup,
@@ -45,6 +46,7 @@ export interface GistSyncResult {
   data?: any;
   changeFiles?: string[];
   completeRead?: boolean; // All base and immutable change files were read successfully.
+  storageMigration?: { baseFile?: { name: string; data: any } };
   gistId?: string;
   updatedAt?: string;
   gistUrl?: string;
@@ -752,7 +754,7 @@ export async function createGistOnGitHub(
       public: false,
       files: {
         [filename]: {
-          content: JSON.stringify(fullData, null, 2),
+          content: await encodeGistData(fullData),
         },
       },
     };
@@ -803,7 +805,8 @@ export async function pushDataToGist(
   gistId: string,
   fullData: any,
   filename: string = DEFAULT_GIST_FILENAME,
-  removeFiles: string[] = []
+  removeFiles: string[] = [],
+  rewriteBase?: { name: string; data: any }
 ): Promise<GistSyncResult> {
   const cleanToken = normalizeGithubToken(token);
   const cleanGistId = extractGistId(gistId);
@@ -820,8 +823,9 @@ export async function pushDataToGist(
       description: `EduTrack Pro 成绩数据库 (最后更新于: ${new Date().toLocaleString('zh-CN')})`,
       files: {
         ...Object.fromEntries(removeFiles.map(name => [name, null])),
+        ...(rewriteBase ? { [rewriteBase.name]: { content: await encodeGistData(rewriteBase.data) } } : {}),
         [filename]: {
-          content: JSON.stringify(fullData, null, 2),
+          content: await encodeGistData(fullData),
         },
       },
     };
@@ -983,6 +987,7 @@ async function pullDataFromGistCore(
     const changeNames = Object.keys(files).filter(k => k.startsWith(changePrefix)).sort();
     const totalFiles = changeNames.length + 1;
     let completedFiles = 0;
+    let storageMigration: GistSyncResult['storageMigration'];
     report('files', `正在读取云端数据文件 0 / ${totalFiles}`, 0, totalFiles);
     const readFile = async (name: string) => {
       const file = files[name];
@@ -990,10 +995,14 @@ async function pullDataFromGistCore(
       if (file.truncated || typeof content !== 'string') {
         if (!file.raw_url) throw new Error(`无法完整读取数据文件: ${name}`);
         content = await requestGistText(`${file.raw_url}${file.raw_url.includes('?') ? '&' : '?'}_t=${Date.now()}`, '读取云端完整数据文件');
+        storageMigration ||= {};
       }
-      const data = JSON.parse(content);
+      const data = await decodeGistData(content);
       if (!data || !['classes', 'students', 'scoreRecords'].some(key => Array.isArray(data[key]))) {
         throw new Error(`数据文件格式不符合要求: ${name}`);
+      }
+      if (name === baseName && (file.truncated || typeof file.content !== 'string')) {
+        storageMigration!.baseFile = { name, data };
       }
       completedFiles++;
       report('files', `已读取云端数据文件 ${completedFiles} / ${totalFiles}`, completedFiles, totalFiles);
@@ -1018,6 +1027,7 @@ async function pullDataFromGistCore(
       data: parsed,
       completeRead: true,
       changeFiles: changeNames,
+      storageMigration,
       gistId: cleanGistId,
       gistUrl: json.html_url,
       updatedAt: json.updated_at || new Date().toISOString(),
@@ -1081,16 +1091,23 @@ async function pushDataToGistWithSmartMergeCore(
       const existing = new Map((remoteResult.data[key] || []).map((item: any) => [item.id, item]));
       delta[key] = (cloudMerged[key] || []).filter((item: any) => canonicalJson(item) !== canonicalJson(existing.get(item.id)));
     }
+    // Grade-only submissions must not copy every unchanged timetable again.
+    if (cloudMerged.scheduling) {
+      delta.scheduling = Object.fromEntries(Object.entries(cloudMerged.scheduling).map(([section, entries]) => {
+        const existing = new Map((remoteResult.data.scheduling?.[section] || []).map((item: any) => [item.id, item]));
+        return [section, (entries as any[]).filter(item => canonicalJson(item) !== canonicalJson(existing.get(item.id)))];
+      }));
+    }
     const finalDataToPush = includeLocalOnly ? cloudMerged : mergeDatasets(localData, cloudMerged).merged;
     const changed = !databaseEquals(cloudMerged, mergeDatasets(remoteResult.data, remoteResult.data).merged);
-    const compact = (remoteResult.changeFiles?.length || 0) >= 10;
+    const compact = (remoteResult.changeFiles?.length || 0) >= 10 || !!remoteResult.storageMigration;
     if (!changed && !compact) return { ...remoteResult, data: finalDataToPush, report: mergeReport, message: '✅ 云端数据已是最新，无需重复上传。' };
     // Unique files make concurrent submissions independent. A shared full-file PATCH cannot be atomic.
     const changeName = `${filename}.changes.${Date.now()}-${crypto.randomUUID()}.json`;
     // Compact only the files included in this read. Concurrent new files remain untouched.
     // Concurrent checkpoints are also safe: each has a unique name and merges by record timestamps.
     report('upload', compact ? '正在上传合并后的云端快照并整理历史' : `正在上传本次更新（包含 ${delta.scoreRecords.length} 条成绩记录及相关档案）`);
-    const pushResult = await pushDataToGist(cleanToken, cleanGistId, compact ? cloudMerged : delta, changeName, compact ? remoteResult.changeFiles : []);
+    const pushResult = await pushDataToGist(cleanToken, cleanGistId, compact ? cloudMerged : delta, changeName, compact ? remoteResult.changeFiles : [], remoteResult.storageMigration?.baseFile);
     if (!pushResult.success) return pushResult;
 
     let summaryMsg = '✅ 数据已成功同步推送到 GitHub Gist！';
