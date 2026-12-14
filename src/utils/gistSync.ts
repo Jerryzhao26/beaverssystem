@@ -1001,8 +1001,16 @@ async function pullDataFromGistCore(
     };
     let parsed = await readFile(baseName);
 
-    // Read sequentially to avoid flooding the API for large histories. Never silently skip a failed change.
-    for (const name of changeNames) parsed = mergeDatasets(parsed, await readFile(name)).merged;
+    // Bound parallel downloads, then merge in filename order as before. Wait for
+    // every request in a batch before surfacing errors so late completions cannot
+    // overwrite the terminal progress state. Never upload an incomplete history.
+    for (let offset = 0; offset < changeNames.length; offset += 3) {
+      const batch = await Promise.allSettled(changeNames.slice(offset, offset + 3).map(readFile));
+      for (const result of batch) {
+        if (result.status === 'rejected') throw result.reason;
+        parsed = mergeDatasets(parsed, result.value).merged;
+      }
+    }
 
     return {
       success: true,
@@ -1075,10 +1083,10 @@ async function pushDataToGistWithSmartMergeCore(
     }
     const finalDataToPush = includeLocalOnly ? cloudMerged : mergeDatasets(localData, cloudMerged).merged;
     const changed = !databaseEquals(cloudMerged, mergeDatasets(remoteResult.data, remoteResult.data).merged);
-    if (!changed) return { ...remoteResult, data: finalDataToPush, report: mergeReport, message: '✅ 云端数据已是最新，无需重复上传。' };
+    const compact = (remoteResult.changeFiles?.length || 0) >= 10;
+    if (!changed && !compact) return { ...remoteResult, data: finalDataToPush, report: mergeReport, message: '✅ 云端数据已是最新，无需重复上传。' };
     // Unique files make concurrent submissions independent. A shared full-file PATCH cannot be atomic.
     const changeName = `${filename}.changes.${Date.now()}-${crypto.randomUUID()}.json`;
-    const compact = (remoteResult.changeFiles?.length || 0) >= 50;
     // Compact only the files included in this read. Concurrent new files remain untouched.
     // Concurrent checkpoints are also safe: each has a unique name and merges by record timestamps.
     report('upload', compact ? '正在上传合并后的云端快照并整理历史' : `正在上传本次更新（包含 ${delta.scoreRecords.length} 条成绩记录及相关档案）`);

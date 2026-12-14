@@ -10,6 +10,50 @@ const gist = '0123456789abcdef0123456789abcdef';
 const db = () => ({ classes: [], students: [], scoreRecords: [], levels: [], units: [], teachers: [], weakPointCategories: [] });
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 
+test('history downloads overlap with at most three requests and preserve every change', async () => {
+  let active = 0, peak = 0;
+  const files: Record<string, unknown> = { [filename]: { content: JSON.stringify(db()) } };
+  for (let i = 0; i < 7; i++) files[filename + `.changes.${i}.json`] = { truncated: true, raw_url: `https://example.test/history/${i}` };
+  const updates: GistSyncProgress[] = [];
+  globalThis.fetch = (async url => {
+    if (String(url).startsWith('https://api.github.com/')) return response({ files });
+    const id = new URL(String(url)).pathname.split('/').at(-1)!;
+    active++; peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, Number(id) % 2 ? 1 : 5));
+    active--;
+    return response({ ...db(), classes: [{ id, name: `班级${id}`, updatedAt: 1 }] });
+  }) as typeof fetch;
+  const result = await pullDataFromGist('test-token', gist, filename, value => updates.push(value));
+  assert.equal(result.success, true);
+  assert.equal(peak, 3);
+  assert.deepEqual(result.data.classes.map((value: any) => value.id).sort(), ['0', '1', '2', '3', '4', '5', '6']);
+  assert.equal(updates.filter(value => value.phase === 'files').at(-1)?.completedFiles, 8);
+});
+
+test('a failed parallel batch settles before the terminal error and never uploads', async () => {
+  const updates: GistSyncProgress[] = [];
+  let patches = 0;
+  let active = 0;
+  globalThis.fetch = (async (url: any, init: RequestInit = {}) => {
+    if (init.method === 'PATCH') { patches++; return response({}); }
+    if (String(url).startsWith('https://api.github.com/')) return response({ files: {
+      [filename]: { content: JSON.stringify(db()) },
+      [filename + '.changes.a.json']: { truncated: true, raw_url: 'https://example.test/fail' },
+      [filename + '.changes.b.json']: { truncated: true, raw_url: 'https://example.test/slow' }
+    } });
+    if (String(url).includes('/fail')) return response({}, 503);
+    active++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    return response(db());
+  }) as typeof fetch;
+  const result = await pushDataToGistWithSmartMerge('test-token', gist, db(), filename, false, value => updates.push(value));
+  assert.equal(result.success, false);
+  assert.equal(active, 0);
+  assert.equal(patches, 0);
+  assert.equal(updates.at(-1)?.phase, 'error');
+});
+
 test('a stalled response body has a bounded wait and writes are not automatically retried', async () => {
   let requests = 0;
   let signal: AbortSignal | undefined;

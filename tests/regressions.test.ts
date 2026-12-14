@@ -161,6 +161,19 @@ test('concurrent history compaction retains old records and both new submissions
   assert.equal(Object.keys(mock.files).length, 3); // base + two immutable checkpoints
 });
 
+test('ten history files compact even without new edits and retain all scores', async () => {
+  const mock = fakeGist(db(), 10);
+  const before = await pullDataFromGist('mock-token', gistId);
+  const result = await pushDataToGistWithSmartMerge('mock-token', gistId, before.data);
+  assert.equal(result.success, true);
+  assert.equal(mock.patches, 1);
+  assert.equal(Object.keys(mock.files).length, 2);
+  const after = await pullDataFromGist('mock-token', gistId);
+  assert.equal(databaseEquals(before.data, after.data), true);
+  await pushDataToGistWithSmartMerge('mock-token', gistId, after.data);
+  assert.equal(mock.patches, 1);
+});
+
 test('local-only scores are excluded automatically and released by explicit upload', async () => {
   const mock = fakeGist();
   const local = db([{ ...score('held'), localOnly: true }]);
@@ -229,3 +242,4 @@ test('40-point entries and correcting an erroneous 50-point maximum preserve raw
   assert.equal(getScorePercentage(corrected), 90);
   assert.equal(calculateStudentStats([student], [corrected])[0].averageScore, 90);
 });
+
