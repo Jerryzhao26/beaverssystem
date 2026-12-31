@@ -1,6 +1,5 @@
-import { SyncProgressBanner } from './components/SyncProgressBanner';
 import { EditAccessDialog } from './components/EditAccessDialog';
-import { requestEditAccess, isEditAuthorized, isEditActionLabel } from './utils/editAccess';
+import { requestEditAccess, isEditAuthorized } from './utils/editAccess';
 import { SchedulingView, LessonSelection } from './components/SchedulingView';
 import { subscribeStorage, storageFailed } from './utils/storage';
 /**
@@ -48,7 +47,7 @@ const MainAppContent: React.FC = () => {
         }
         const button = target.closest('button');
         if (!button || button.textContent === '解锁编辑' || button.textContent === '锁定编辑' || isEditAuthorized()) return;
-        if (isEditActionLabel(button.textContent || '')) {
+        if (/保存|同步合并|创建|新建|建立|添加|修改|编辑|删除|清空|重置|恢复|导入|转班|停学|复学|结业|确认|一键应用/.test(button.textContent || '')) {
           if (!requestEditAccess(() => button.click())) { event.preventDefault(); event.stopPropagation(); }
         }
       }}
@@ -60,7 +59,6 @@ const MainAppContent: React.FC = () => {
       <EditAccessDialog />
       {/* Top Header */}
       <NavigationHeader activeTab={activeTab} setActiveTab={setActiveTab} />
-      <SyncProgressBanner />
 
       {hasStorageError && <div role="alert" className="p-4 bg-rose-100 text-rose-900 text-sm">
         本地保存失败，部分修改可能尚未保存。请保持此页面打开，在数据管理中导出完整 JSON 备份，再检查浏览器存储空间和权限。
@@ -71,6 +69,7 @@ const MainAppContent: React.FC = () => {
         <div hidden={activeTab !== 'scheduling'}><SchedulingView onEnterScores={lesson => { setLessonSelection(lesson); setActiveTab('entry'); }} /></div>
         <div hidden={activeTab !== 'entry'}>
           <ScoreEntryView
+            isActive={activeTab === 'entry'}
             lessonSelection={lessonSelection}
             onClearLesson={() => setLessonSelection(null)}
             onNavigateToQuery={() => setActiveTab('query')}
@@ -116,5 +115,4 @@ export default function App() {
     </AppProvider>
   );
 }
-
 

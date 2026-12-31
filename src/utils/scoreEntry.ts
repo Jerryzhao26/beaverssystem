@@ -71,3 +71,14 @@ export function prepareScoreBatch(
 export function getLocalDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
+
+// Empty rows are saved after a successful batch too. Only an unfinished batch
+// should restore an old exam date when the teacher starts another session.
+export function getDraftExamDate(draft: { rows?: EntryRowState[]; examDate?: string } | null, today = getLocalDate()): string {
+  const unfinished = Array.isArray(draft?.rows) && draft.rows.some(row => row && hasEntryInput({
+    ...row,
+    score: typeof row.score === 'string' ? row.score : '',
+    weakPoints: Array.isArray(row.weakPoints) ? row.weakPoints : []
+  }));
+  return unfinished && draft?.examDate ? draft.examDate : today;
+}

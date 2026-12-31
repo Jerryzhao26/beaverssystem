@@ -1,7 +1,7 @@
 import type { LessonSelection } from './SchedulingView';
 import { classLabel } from '../utils/classLabel';
 import { ConfirmDialog } from './ConfirmDialog';
-import { EntryRowState, emptyEntryRow, hasEntryInput, isValidScoreInput, fillEmptyScores, sameExam, entryDraftKey, readEntryDraft, restoreEntryRows, getLocalDate } from '../utils/scoreEntry';
+import { EntryRowState, emptyEntryRow, hasEntryInput, isValidScoreInput, fillEmptyScores, sameExam, entryDraftKey, readEntryDraft, restoreEntryRows, getLocalDate, getDraftExamDate } from '../utils/scoreEntry';
 import { getScorePercentage, getPercentageDelta, areComparableExams, roundScore } from '../utils/analysis';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
@@ -38,9 +38,9 @@ import {
   ExternalLink
 } from 'lucide-react';
 
-export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNavigateToRanking?: () => void; lessonSelection?: LessonSelection | null; onClearLesson?: () => void }> = ({
+export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNavigateToRanking?: () => void; lessonSelection?: LessonSelection | null; onClearLesson?: () => void; isActive?: boolean }> = ({
   onNavigateToQuery,
-  lessonSelection, onClearLesson,
+  lessonSelection, onClearLesson, isActive = true,
   onNavigateToRanking
 }) => {
   const {
@@ -143,7 +143,12 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
   const savingRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [saveReview, setSaveReview] = useState<{ cloud: boolean; duplicates: number; count: number } | null>(null);
+  const [saveReview, setSaveReview] = useState<{ cloud: boolean; duplicates: number; count: number; examDate: string } | null>(null);
+  const [dateReview, setDateReview] = useState<{ cloud: boolean; examDate: string; duplicateMode?: 'update' | 'retest' } | null>(null);
+  useEffect(() => { setSaveReview(null); setDateReview(null); }, [draftKey]);
+  useEffect(() => {
+    if (isActive && loadedDraftKey === draftKey && !lessonSelection && !rows.some(hasEntryInput)) setExamDate(getLocalDate());
+  }, [isActive, loadedDraftKey, draftKey]);
 
   useEffect(() => {
     if (!selectedClassId) {
@@ -158,7 +163,7 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
       setSelectedTeacher(draft?.selectedTeacher || currentCls?.teacherName || teachers[0] || '');
       const allowedUnits = examCategory === 'public_school' ? PUBLIC_SCHOOL_EXAM_UNITS : units;
       setSelectedUnit(allowedUnits.includes(draft?.selectedUnit) ? draft.selectedUnit : allowedUnits[0] || 'U1 (Unit 1)');
-      setExamDate(draft?.examDate || getLocalDate());
+      setExamDate(getDraftExamDate(draft));
       setMaxScore([40,50,100,120,150].includes(draft?.maxScore) ? draft.maxScore : 100);
     }
     const roster = students.filter(student => student.classId === selectedClassId && student.status !== 'suspended');
@@ -267,7 +272,7 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
     showToast(`已一键将全班学员的公校年级设为【${batchDefaultGrade}】`, 'success');
   };
 
-  const handleSaveScoreBatch = async (syncToCloud: boolean = true, duplicateMode?: 'update' | 'retest') => {
+  const handleSaveScoreBatch = async (syncToCloud: boolean = true, duplicateMode?: 'update' | 'retest', confirmedDate?: string) => {
     if (savingRef.current) return;
     if (!selectedClassId) {
       showToast('请先选择需要录入成绩的班级', 'error');
@@ -333,9 +338,14 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
       };
     });
 
+    if (examDate !== getLocalDate() && confirmedDate !== examDate) {
+      setDateReview({ cloud: syncToCloud, examDate, duplicateMode });
+      return;
+    }
+    setDateReview(null);
     const duplicates = newRecords.filter(record => scoreRecords.some(existing => sameExam(existing, record))).length;
     if (duplicates > 0 && !duplicateMode) {
-      setSaveReview({ cloud: syncToCloud, duplicates, count: newRecords.length });
+      setSaveReview({ cloud: syncToCloud, duplicates, count: newRecords.length, examDate });
       return;
     }
     const savedKey = draftKey;
@@ -417,6 +427,29 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
 
   return (
     <div className="space-y-5">
+      <ConfirmDialog
+        isOpen={!!dateReview}
+        title="确认本次考试日期"
+        message={`本次成绩将记在 ${dateReview?.examDate || ''}，与今天日期不同。请确认这是实际考试日期。`}
+        confirmText={`按 ${dateReview?.examDate || ''} 保存`}
+        cancelText="返回检查日期"
+        variant="warning"
+        onClose={() => setDateReview(null)}
+        onConfirm={() => { if (dateReview) void handleSaveScoreBatch(dateReview.cloud, dateReview.duplicateMode, dateReview.examDate); }}
+      />
+      {saveReview && <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="repeat-exam-title" className="w-full max-w-lg rounded-2xl bg-white p-6 space-y-4 shadow-xl">
+          <h2 id="repeat-exam-title" className="text-lg font-bold">本次考试已有成绩记录</h2>
+          <p className="text-sm text-slate-600">本批 {saveReview.count} 条成绩中，{saveReview.duplicates} 条与已有记录的学生、班级、教材、考项和日期相同。请选择如何保存。</p>
+          <p className="text-sm">更新原成绩会保留原记录编号；作为新测验新增会保留两次成绩。</p>
+          <div className="flex flex-wrap justify-end gap-3">
+            <button type="button" className="border rounded-lg px-3 py-2 text-sm" onClick={() => setSaveReview(null)}>取消</button>
+            <button type="button" disabled={isSaving} className="border border-indigo-300 text-indigo-700 rounded-lg px-3 py-2 text-sm" onClick={() => void handleSaveScoreBatch(saveReview.cloud, 'update', saveReview.examDate)}>更新原成绩</button>
+            <button type="button" disabled={isSaving} className="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm" onClick={() => void handleSaveScoreBatch(saveReview.cloud, 'retest', saveReview.examDate)}>作为新测验新增</button>
+          </div>
+        </div>
+      </div>}
+
       {lessonSelection && <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-sm">
         当前课次 · {lessonSelection.date} · {lessonSelection.textbook} · {lessonSelection.lessonCode}
         <button type="button" className="underline ml-4" onClick={onClearLesson}>取消课次关联</button>
@@ -694,7 +727,10 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
             <select
               id="select-unit-entry"
               value={selectedUnit}
-              onChange={e => setSelectedUnit(e.target.value)}
+              onChange={e => {
+                setSelectedUnit(e.target.value);
+                if (!lessonSelection && !rows.some(hasEntryInput)) setExamDate(getLocalDate());
+              }}
               className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition cursor-pointer"
             >
               {examCategory === 'public_school' ? (
@@ -718,6 +754,10 @@ export const ScoreEntryView: React.FC<{ onNavigateToQuery?: () => void; onNaviga
               <Calendar className="w-3.5 h-3.5 mr-1 text-indigo-600" />
               4. 测验日期与执考教师
             </label>
+            {examDate !== getLocalDate() && <div className="mb-2 text-xs text-amber-800 flex flex-wrap items-center gap-2">
+              <span>当前考试日期为 {examDate}，请确认日期。</span>
+              <button type="button" className="underline" onClick={() => setExamDate(getLocalDate())}>使用今天日期</button>
+            </div>}
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
